@@ -12,13 +12,14 @@ This package adds a global LLM-callable tool named `AskUserQuestion`. The tool l
 - Multi-select checkbox choices
 - Auto-added `Other...` custom text input
 - Optional per-answer notes with `n`
+- Optional dialog-level message to the agent with `m`, returned alongside answers to steer follow-up work
 - Side-by-side preview panel for single-select visual/code comparisons
 - Dedicated review/submit tab for multi-question dialogs
 - Richer color states for focus, answered tabs, warnings, and review actions
 - Arrow-key navigation, plus `j`/`k`
 - `Tab` / `Shift+Tab` between questions
 - `Esc` then `Esc` dismisses the dialog and returns control to chat
-- Input validation before rendering
+- Cosmetic input mistakes are normalized silently (long headers, missing `?`, agent-supplied `Other`); structural errors still fail before rendering
 
 ## Screenshots
 
@@ -98,9 +99,12 @@ Normal result:
   "answers": {
     "Which HTTP client should we use?": "fetch (Recommended)",
     "Which resilience features do you want?": "Retry, Timeout"
-  }
+  },
+  "message": "Prefer retries that respect the Retry-After header."
 }
 ```
+
+`message` is the optional dialog-level message the user writes with `m` (reachable from any question and from the review tab). It is omitted when unused, and the agent should treat it as steering for subsequent work, not as an answer to a question.
 
 Cancelled or dismissed result:
 
@@ -138,11 +142,12 @@ Authoring rules:
 
 - Ask 1–8 questions per call.
 - Provide 2–4 options per question.
-- Never include an `Other` option; the tool adds it automatically.
+- Do not include an `Other` option; the tool adds it automatically and ignores any agent-supplied one.
 - If recommending an option, place it first and suffix the label with ` (Recommended)`.
-- Keep `header` at 12 characters or less.
-- End each question with `?`.
+- Keep `header` short (12 characters or less recommended; longer headers wrap).
+- End each question with `?` (a missing `?` is appended automatically).
 - Use previews only for single-select visual/code comparisons.
+- The result may include a `message` from the user alongside their answers. Treat it as steering for subsequent work or the next round of questions, not as an answer to any question.
 
 ## Example tool input
 

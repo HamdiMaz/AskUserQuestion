@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Accept question headers longer than 12 characters instead of failing validation; the 12-char limit is now guidance only.
+- Normalize cosmetic input mistakes silently: append a missing `?` and strip an agent-supplied `Other` option. Structural validation errors still fail before rendering.
+- Add an optional dialog-level message to the agent, composed with `m` from any question or the review tab and returned as `message` alongside answers.
+
 ## v1.3.7
 
 - Point README screenshot links at the refreshed v1.3.6 image assets.

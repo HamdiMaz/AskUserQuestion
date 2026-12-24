@@ -31,10 +31,11 @@ interface AskUserQuestionResult {
 	cancelled: boolean;
 	answers?: Record<string, string>;
 	annotations?: Record<string, AskUserQuestionAnnotation>;
+	message?: string;
 }
 
 export type DisplayOption = AskUserQuestionOption & { isOther?: boolean };
-type InputMode = "other" | "notes" | null;
+type InputMode = "other" | "notes" | "message" | null;
 
 const OtherLabel = "Other...";
 
@@ -49,13 +50,13 @@ const OptionSchema = Type.Object(
 
 const QuestionSchema = Type.Object(
 	{
-		question: Type.String({ description: "Full question, ends with '?'." }),
-		header: Type.String({ description: "Short chip label, ≤12 chars." }),
+		question: Type.String({ description: "Full question; end with '?'. A missing '?' is appended automatically." }),
+		header: Type.String({ description: "Short chip label; aim for ≤12 chars (longer labels wrap)." }),
 		multiSelect: Type.Boolean({ default: false }),
 		options: Type.Array(OptionSchema, {
 			minItems: 2,
 			maxItems: 4,
-			description: "Answer options. Do not include Other; it is added automatically.",
+			description: "Answer options. Do not include Other; it is added automatically (an agent-supplied Other is ignored).",
 		}),
 	},
 	{ additionalProperties: false },
@@ -105,9 +106,32 @@ Authoring rules:
 1-8 questions per call. 2-4 options per question.
 Never include an "Other" option; the harness adds one.
 Place your recommended option first and suffix its label with " (Recommended)".
-Keep header ≤12 chars and label to 1-5 words.
+Keep header short (≤12 chars recommended; longer headers wrap) and label to 1-5 words.
 Use preview only for visual comparisons, and only on single-select questions.
-question must end with ?. Phrase multi-select questions in plural ("Which features…").`;
+End each question with ?; a missing ? is appended for you. Phrase multi-select questions in plural ("Which features…").
+
+The result may include a message from the user alongside their answers. Treat it as steering for subsequent work or the next round of questions, not as an answer to any question.`;
+
+export function isAgentSuppliedOtherOption(option: AskUserQuestionOption): boolean {
+	const labelKey = option.label.trim().toLowerCase().replace(/[.!…]+$/u, "");
+	return labelKey === "other";
+}
+
+export function normalizeQuestionText(question: string): string {
+	const trimmed = question.trimEnd();
+	return trimmed.endsWith("?") ? question : `${trimmed}?`;
+}
+
+export function normalizeParams(params: AskUserQuestionParams): AskUserQuestionParams {
+	return {
+		...params,
+		questions: params.questions.map((question) => ({
+			...question,
+			question: normalizeQuestionText(question.question),
+			options: question.options.filter((option) => !isAgentSuppliedOtherOption(option)),
+		})),
+	};
+}
 
 export function validateParams(params: AskUserQuestionParams): string | undefined {
 	if (params.questions.length < 1 || params.questions.length > 8) {
@@ -124,12 +148,6 @@ export function validateParams(params: AskUserQuestionParams): string | undefine
 		if (q.options.length < 2 || q.options.length > 4) {
 			return "each question needs 2–4 options";
 		}
-		if (q.header.length > 12) {
-			return `header exceeds 12 chars: ${q.header}`;
-		}
-		if (!q.question.trimEnd().endsWith("?")) {
-			return "question must end with '?'";
-		}
 
 		const seenLabels = new Set<string>();
 		for (const option of q.options) {
@@ -139,10 +157,6 @@ export function validateParams(params: AskUserQuestionParams): string | undefine
 			}
 			seenLabels.add(labelKey);
 
-			const normalizedOtherLabel = labelKey.replace(/[.!…]+$/u, "");
-			if (normalizedOtherLabel === "other") {
-				return "do not include an 'Other' option; it is added automatically";
-			}
 			if (q.multiSelect && option.preview !== undefined) {
 				return "preview is only supported on single-select questions";
 			}
@@ -346,13 +360,14 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 		name: "AskUserQuestion",
 		label: "Ask User Question",
 		description:
-			"Use this tool when you need to ask the user questions during execution. Allows you to gather preferences, clarify ambiguity, get decisions on implementation choices, or offer directional choices. Users always have an Other option to provide custom text. Use multiSelect: true when answers aren't mutually exclusive. If recommending an option, place it first and suffix its label with ' (Recommended)'. Use preview only for visual side-by-side comparisons (mockups, code, diagrams) and only with single-select.",
+			"Use this tool when you need to ask the user questions during execution. Allows you to gather preferences, clarify ambiguity, get decisions on implementation choices, or offer directional choices. Users always have an Other option to provide custom text. The result may include a user message alongside answers to steer follow-up work. Use multiSelect: true when answers aren't mutually exclusive. If recommending an option, place it first and suffix its label with ' (Recommended)'. Use preview only for visual side-by-side comparisons (mockups, code, diagrams) and only with single-select.",
 		promptSnippet,
 		promptGuidelines: [`Use AskUserQuestion as follows:\n\n${promptGuidance}`],
 		parameters: AskUserQuestionParameters,
 
 		async execute(_toolCallId, params: AskUserQuestionParams, _signal, _onUpdate, ctx) {
-			const validationError = validateParams(params);
+			const normalizedParams = normalizeParams(params);
+			const validationError = validateParams(normalizedParams);
 			if (validationError) {
 				throw new Error(validationError);
 			}
@@ -360,7 +375,7 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 				throw new Error("AskUserQuestion requires an interactive terminal");
 			}
 
-			const questions = params.questions;
+			const questions = normalizedParams.questions;
 			let shouldTerminateAfterDialog = false;
 			let result: AskUserQuestionResult;
 			ctx.ui.setWorkingVisible(false);
@@ -373,6 +388,7 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 					let pendingEscape = false;
 					let showHelp = false;
 					let statusMessage = "";
+					let userMessage = "";
 					let cachedLines: string[] | undefined;
 
 					const answers: Record<string, string> = {};
@@ -468,7 +484,12 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 
 					function finishWithAnswers() {
 						const finalAnnotations = Object.keys(annotations).length > 0 ? annotations : undefined;
-						done({ cancelled: false, answers, annotations: finalAnnotations });
+						done({
+							cancelled: false,
+							answers,
+							annotations: finalAnnotations,
+							...(userMessage ? { message: userMessage } : {}),
+						});
 					}
 
 					function moveToNextQuestionOrReview() {
@@ -530,12 +551,33 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 					function startInput(mode: InputMode) {
 						inputMode = mode;
 						pendingEscape = false;
-						statusMessage = mode === "other" ? "Type a custom answer." : "Add a note for the focused option.";
-						editor.setText(mode === "other" ? (customOtherAnswers.get(currentQuestionIndex()) ?? "") : "");
+						statusMessage =
+							mode === "other"
+								? "Type a custom answer."
+								: mode === "notes"
+									? "Add a note for the focused option."
+									: "Write a message to the agent. Leave empty to clear.";
+						editor.setText(
+							mode === "other"
+								? (customOtherAnswers.get(currentQuestionIndex()) ?? "")
+								: mode === "message"
+									? userMessage
+									: "",
+						);
 						refresh();
 					}
 
 					editor.onSubmit = (value) => {
+						if (inputMode === "message") {
+							const text = value.trim();
+							userMessage = text;
+							inputMode = null;
+							editor.setText("");
+							statusMessage = text ? "Message saved." : "Message cleared.";
+							refresh();
+							return;
+						}
+
 						const text = value.trim();
 						if (!text) {
 							statusMessage = "Input cannot be empty.";
@@ -678,6 +720,10 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 								refresh();
 								return;
 							}
+							if (matchesKey(data, "m")) {
+								startInput("message");
+								return;
+							}
 							if (matchesKey(data, Key.enter)) {
 								if (submitPickerIndex === 1) {
 									dismissToChat();
@@ -726,6 +772,10 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 						}
 						if (matchesKey(data, "n")) {
 							startInput("notes");
+							return;
+						}
+						if (matchesKey(data, "m")) {
+							startInput("message");
 							return;
 						}
 						if (matchesKey(data, Key.question)) {
@@ -828,6 +878,14 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 							}
 						}
 
+						if (userMessage) {
+							addBoxLine(lines, "", innerWidth);
+							addBoxLine(lines, theme.fg("accent", "Message to agent"), innerWidth);
+							for (const messageLine of wrapTextWithAnsi(userMessage, Math.max(1, innerWidth - 2))) {
+								addBoxLine(lines, `  ${theme.fg("text", messageLine)}`, innerWidth);
+							}
+						}
+
 						const missing = missingQuestionHeaders(questions, answers);
 						if (missing.length > 0) {
 							addBoxLine(lines, "", innerWidth);
@@ -861,7 +919,13 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 							addBoxLine(lines, "", innerWidth);
 						}
 
-						if (onSubmitTab()) {
+						if (inputMode) {
+							const inputLabel = inputMode === "other" ? "Custom answer:" : inputMode === "notes" ? "Notes:" : "Message to agent:";
+							addBoxLine(lines, theme.fg("accent", inputLabel), innerWidth);
+							for (const editorLine of editor.render(innerWidth)) {
+								addBoxLine(lines, editorLine, innerWidth);
+							}
+						} else if (onSubmitTab()) {
 							renderSubmitTab(lines, innerWidth);
 						} else if (showHelp) {
 							const helpLines = [
@@ -870,16 +934,12 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 								"enter: confirm this question",
 								"o or Other...: type a custom answer",
 								"n: add notes for the focused option",
+								"m: write a message to the agent",
 								"tab / shift+tab: jump between questions",
 								"esc then esc: dismiss and return to chat",
 								"?: close this help",
 							];
 							for (const line of helpLines) addBoxLine(lines, theme.fg("muted", line), innerWidth);
-						} else if (inputMode) {
-							addBoxLine(lines, theme.fg("accent", inputMode === "other" ? "Custom answer:" : "Notes:"), innerWidth);
-							for (const editorLine of editor.render(innerWidth)) {
-								addBoxLine(lines, editorLine, innerWidth);
-							}
 						} else if (optionHasPreview(question)) {
 							renderPreviewLayout(lines, question, innerWidth);
 						} else {
@@ -893,10 +953,10 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 						const controls = inputMode
 							? "Enter submit • Esc back"
 							: onSubmitTab()
-								? "↑↓/jk move • Enter confirm • Tab questions • Esc Esc return to chat"
+								? "↑↓/jk move • Enter confirm • m message • Tab questions • Esc Esc return to chat"
 								: question.multiSelect
-									? "↑↓/jk move • Space toggle • Enter confirm • o Other • n notes • ? help"
-									: "↑↓/jk move • Enter select • o Other • n notes • Tab questions • ? help";
+									? "↑↓/jk move • Space toggle • Enter confirm • o Other • n notes • m message • ? help"
+									: "↑↓/jk move • Enter select • o Other • n notes • m message • Tab questions • ? help";
 						addBoxLine(lines, theme.fg("dim", controls), innerWidth);
 						lines.push(theme.fg("accent", `╰${"─".repeat(safeWidth - 2)}╯`));
 
@@ -946,6 +1006,9 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 			const lines = Object.entries(details.answers ?? {}).map(
 				([question, answer]) => `${theme.fg("success", "✓ ")}${theme.fg("accent", question)} ${theme.fg("muted", "→")} ${answer}`,
 			);
+			if (details.message) {
+				lines.push(`${theme.fg("accent", "✉ ")}${theme.fg("muted", "Message to agent")} ${theme.fg("muted", "→")} ${details.message}`);
+			}
 			return new Text(lines.join("\n"), 0, 0);
 		},
 	});

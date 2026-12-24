@@ -10,6 +10,7 @@ import askUserQuestion, {
 	missingQuestionHeaders,
 	multiAnswerTextFromSelection,
 	nextQuestionOrSubmitTab,
+	normalizeParams,
 	optionMarker,
 	preferredOptionIndexForQuestion,
 	promptGuidance,
@@ -117,12 +118,141 @@ describe("AskUserQuestion validation", () => {
 	});
 });
 
+describe("AskUserQuestion input normalization", () => {
+	it("accepts headers longer than 12 characters", () => {
+		const withLongHeaders = {
+			questions: [
+				{ ...questions[0]!, header: "Issue tracker" },
+				{ ...questions[1]!, header: "Triage labels" },
+			],
+		};
+		assert.equal(validateParams(withLongHeaders), undefined);
+	});
+
+	it("appends missing question marks and strips agent-supplied Other options", () => {
+		const normalized = normalizeParams({
+			questions: [
+				{
+					question: "Where should issues live",
+					header: "Tracker",
+					multiSelect: false,
+					options: [
+						{ label: "GitHub", description: "Use GitHub Issues." },
+						{ label: "Local", description: "Use markdown files." },
+						{ label: "Other...", description: "Custom." },
+						{ label: "other", description: "Custom duplicate." },
+					],
+				},
+			],
+		});
+		assert.equal(normalized.questions[0]!.question, "Where should issues live?");
+		assert.deepEqual(
+			normalized.questions[0]!.options.map((option) => option.label),
+			["GitHub", "Local"],
+		);
+		assert.equal(validateParams(normalized), undefined);
+	});
+
+	it("still rejects questions with fewer than two real options after stripping Other", () => {
+		const normalized = normalizeParams({
+			questions: [
+				{
+					question: "Pick one?",
+					header: "Pick",
+					multiSelect: false,
+					options: [
+						{ label: "Only", description: "The only real option." },
+						{ label: "Other...", description: "Added automatically." },
+					],
+				},
+			],
+		});
+		assert.equal(validateParams(normalized), "each question needs 2–4 options");
+	});
+});
+
+describe("AskUserQuestion user message", () => {
+	async function runDialog(questionsToAsk: unknown[], drive: (component: any) => void) {
+		const tool = registerAskUserQuestionTool();
+		let result: any;
+
+		await withInteractiveTty(async () => {
+			await tool.execute("tool-call-id", { questions: questionsToAsk }, undefined, undefined, {
+				hasUI: true,
+				ui: {
+					custom: async (factory: any) => {
+						const component = factory({ requestRender() {} }, passthroughTheme, undefined, (value: any) => {
+							result = value;
+						});
+						drive(component);
+						return result ?? { cancelled: true };
+					},
+					setWorkingVisible() {},
+				},
+			});
+		});
+
+		return result;
+	}
+
+	it("sends a message composed with m alongside single-question answers", async () => {
+		const result = await runDialog([questions[0]!], (component) => {
+			component.handleInput("m");
+			component.handleInput("h");
+			component.handleInput("i");
+			component.handleInput("\r");
+			component.handleInput("\r");
+		});
+
+		assert.equal(result.answers[questions[0]!.question], "Small");
+		assert.equal(result.message, "hi");
+	});
+
+	it("omits the message field when no message was written", async () => {
+		const result = await runDialog([questions[0]!], (component) => {
+			component.handleInput("\r");
+		});
+
+		assert.equal("message" in result, false);
+	});
+
+	it("shows the saved message on the review tab without adding a picker row", async () => {
+		let reviewText = "";
+		const result = await runDialog(questions, (component) => {
+			component.handleInput("\r");
+			component.handleInput("m");
+			component.handleInput("s");
+			component.handleInput("t");
+			component.handleInput("e");
+			component.handleInput("e");
+			component.handleInput("r");
+			component.handleInput("\r");
+			component.handleInput("\r");
+			reviewText = component.render(80).join("\n");
+			component.handleInput("\r");
+		});
+
+		assert.match(reviewText, /Message to agent/);
+		assert.match(reviewText, /steer/);
+		assert.match(reviewText, /1\. Submit answers/);
+		assert.match(reviewText, /2\. Cancel \/ return to chat/);
+		assert.doesNotMatch(reviewText, /3\./);
+		assert.equal(result.message, "steer");
+	});
+});
+
 describe("AskUserQuestion prompt guidance", () => {
 	it("makes batching related questions explicit without requiring it", () => {
 		assert.equal(promptSnippet, "Ask the user one or more structured questions, batching up to 8 related questions when useful.");
 		assert.match(promptGuidance, /can ask one question or a batch of related questions/i);
 		assert.match(promptGuidance, /Use multiple questions when several independent decisions are needed/i);
 		assert.match(promptGuidance, /Use a single question when only one decision is blocking progress/i);
+	});
+
+	it("tells the agent to treat an optional message as steering, not as an answer", () => {
+		assert.match(promptGuidance, /result may include a message from the user/i);
+		assert.match(promptGuidance, /Treat it as steering/i);
+		assert.match(promptGuidance, /not as an answer to any question/i);
 	});
 });
 
