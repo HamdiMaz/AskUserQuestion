@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.5.0
+
 - Make notes per-option: `n` targets the focused option and reopens prefilled, `Esc` keeps the note, and submitting an empty note clears it.
 - Show a green `[note]` chip on noted options, list every noted option on the review tab, and include notes in the chat transcript.
 - Return notes under `annotations[question].notes` keyed by option label (custom answer keyed `Other...`), including notes on unselected options.
