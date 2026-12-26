@@ -17,9 +17,9 @@ One selectable choice belonging to a **Question**. The dialog adds an "Other..."
 **Answer**:
 The user's response to a **Question**, resolved as the chosen **Option** labels, the custom "Other..." text, or an empty multi-select response.
 
-**Answer Note**:
-Optional free text the user attaches to one **Answer** with `n`, carried in the result's `annotations` field.
-_Avoid_: annotation, comment, note
+**Option Note**:
+Optional free text the user attaches to one **Option** with `n`, shown as a green `[note]` chip and carried in the result's `annotations` field keyed by **Option** label (the custom answer is keyed `Other...`). Every noted **Option** is returned, even when it is not part of the **Answer**.
+_Avoid_: annotation, comment, note, answer note
 
 **User Message**:
 Optional dialog-level free text the user sends to the agent alongside their **Answers** to steer subsequent work or the next round of **Questions**. Carried in the result's `message` field and absent when unused.

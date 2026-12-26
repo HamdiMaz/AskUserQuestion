@@ -171,30 +171,31 @@ describe("AskUserQuestion input normalization", () => {
 	});
 });
 
-describe("AskUserQuestion user message", () => {
-	async function runDialog(questionsToAsk: unknown[], drive: (component: any) => void) {
-		const tool = registerAskUserQuestionTool();
-		let result: any;
+async function runDialog(questionsToAsk: unknown[], drive: (component: any) => void, theme = passthroughTheme) {
+	const tool = registerAskUserQuestionTool();
+	let result: any;
 
-		await withInteractiveTty(async () => {
-			await tool.execute("tool-call-id", { questions: questionsToAsk }, undefined, undefined, {
-				hasUI: true,
-				ui: {
-					custom: async (factory: any) => {
-						const component = factory({ requestRender() {} }, passthroughTheme, undefined, (value: any) => {
-							result = value;
-						});
-						drive(component);
-						return result ?? { cancelled: true };
-					},
-					setWorkingVisible() {},
+	await withInteractiveTty(async () => {
+		await tool.execute("tool-call-id", { questions: questionsToAsk }, undefined, undefined, {
+			hasUI: true,
+			ui: {
+				custom: async (factory: any) => {
+					const tui = { requestRender() {}, terminal: { rows: 24, columns: 100 } };
+					const component = factory(tui, theme, undefined, (value: any) => {
+						result = value;
+					});
+					drive(component);
+					return result ?? { cancelled: true };
 				},
-			});
+				setWorkingVisible() {},
+			},
 		});
+	});
 
-		return result;
-	}
+	return result;
+}
 
+describe("AskUserQuestion user message", () => {
 	it("sends a message composed with m alongside single-question answers", async () => {
 		const result = await runDialog([questions[0]!], (component) => {
 			component.handleInput("m");
@@ -566,5 +567,169 @@ describe("AskUserQuestion option rendering", () => {
 		assert.equal(formatOptionDescriptionText("Type a custom answer.", true, true, "Use SQLite"), "Use SQLite");
 		assert.equal(formatOptionDescriptionText("Type a custom answer.", true, false, "Use SQLite"), "Type a custom answer.");
 		assert.equal(formatOptionDescriptionText("Minimal change.", false, true, "Use SQLite"), "Minimal change.");
+	});
+});
+
+describe("AskUserQuestion per-option notes", () => {
+	it("returns a note attached to an option even when a different option is answered", async () => {
+		const result = await runDialog([questions[0]!], (component) => {
+			component.handleInput("n");
+			component.handleInput("h");
+			component.handleInput("i");
+			component.handleInput("\r");
+			component.handleInput("j");
+			component.handleInput("\r");
+		});
+
+		assert.equal(result.answers[questions[0]!.question], "Large");
+		assert.deepEqual(result.annotations, { [questions[0]!.question]: { notes: { Small: "hi" } } });
+	});
+
+	it("shows a green [note] chip only on noted options after saving", async () => {
+		const coloredTheme = {
+			fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
+			bg: (color: string, text: string) => `<bg:${color}>${text}</bg:${color}>`,
+			bold: (text: string) => `<bold>${text}</bold>`,
+		};
+		let rendered = "";
+
+		await runDialog(
+			[questions[0]!],
+			(component) => {
+				component.handleInput("n");
+				component.handleInput("h");
+				component.handleInput("i");
+				component.handleInput("\r");
+				rendered = component.render(100).join("\n");
+			},
+			coloredTheme,
+		);
+
+		const lines = rendered.split("\n");
+		const smallLine = lines.find((line) => line.includes("Small")) ?? "";
+		const largeLine = lines.find((line) => line.includes("Large")) ?? "";
+		assert.match(smallLine, /<success>\[note\]<\/success>/);
+		assert.doesNotMatch(largeLine, /\[note\]/);
+		assert.match(rendered, /Note saved\./);
+	});
+
+	it("prefills the editor when reopening a note and keeps the note on Esc", async () => {
+		let editorText = "";
+		const result = await runDialog([questions[0]!], (component) => {
+			component.handleInput("n");
+			for (const ch of "alpha-note") component.handleInput(ch);
+			component.handleInput("\r");
+			component.handleInput("n");
+			editorText = component.render(100).join("\n");
+			component.handleInput("\x1b");
+			component.handleInput("\r");
+		});
+
+		assert.match(editorText, /Notes:/);
+		assert.match(editorText, /alpha-note/);
+		assert.deepEqual(result.annotations, { [questions[0]!.question]: { notes: { Small: "alpha-note" } } });
+	});
+
+	it("clears a note when submitting an empty editor and removes its marker", async () => {
+		let afterClear = "";
+		const result = await runDialog([questions[0]!], (component) => {
+			component.handleInput("n");
+			for (const ch of "alpha-note") component.handleInput(ch);
+			component.handleInput("\r");
+			component.handleInput("n");
+			for (let i = 0; i < "alpha-note".length; i++) component.handleInput("\x7f");
+			component.handleInput("\r");
+			afterClear = component.render(100).join("\n");
+			component.handleInput("\r");
+		});
+
+		assert.doesNotMatch(afterClear, /\[note\]/);
+		assert.match(afterClear, /Note cleared\./);
+		assert.equal(result.annotations, undefined);
+	});
+
+	it("shows every noted option on the review tab, including unselected ones", async () => {
+		let reviewText = "";
+		const result = await runDialog(questions, (component) => {
+			component.handleInput("n");
+			for (const ch of "small note") component.handleInput(ch);
+			component.handleInput("\r");
+			component.handleInput("j");
+			component.handleInput("\r");
+			component.handleInput("j");
+			component.handleInput("n");
+			for (const ch of "orange note") component.handleInput(ch);
+			component.handleInput("\r");
+			component.handleInput("k");
+			component.handleInput("\r");
+			reviewText = component.render(100).join("\n");
+			component.handleInput("\r");
+		});
+
+		assert.match(reviewText, /\[note\][^\n]*Small[^\n]*small note/);
+		assert.match(reviewText, /\[note\][^\n]*Orange[^\n]*orange note/);
+		assert.equal(result.answers[questions[0]!.question], "Large");
+		assert.equal(result.answers[questions[1]!.question], "Teal");
+	});
+
+	it("shows per-option notes in the chat transcript result", () => {
+		const tool = registerAskUserQuestionTool();
+		const details = {
+			cancelled: false,
+			answers: { [questions[0]!.question]: "Small" },
+			annotations: { [questions[0]!.question]: { notes: { Small: "alpha-note", Large: "beta-note" } } },
+		};
+
+		const rendered = tool.renderResult({ content: [], details }, {}, passthroughTheme, {}).render(120).join("\n");
+
+		assert.match(rendered, /\[note\] Small: alpha-note/);
+		assert.match(rendered, /\[note\] Large: beta-note/);
+	});
+
+	it("keys a note on the Other option as Other...", async () => {
+		const result = await runDialog(questions, (component) => {
+			component.handleInput("j");
+			component.handleInput("j");
+			component.handleInput("n");
+			for (const ch of "custom note") component.handleInput(ch);
+			component.handleInput("\r");
+			component.handleInput("\r");
+			for (const ch of "my answer") component.handleInput(ch);
+			component.handleInput("\r");
+			component.handleInput("\r");
+			component.handleInput("\r");
+		});
+
+		assert.equal(result.answers[questions[0]!.question], "my answer");
+		assert.equal(result.answers[questions[1]!.question], "Teal");
+		assert.deepEqual(result.annotations?.[questions[0]!.question]?.notes, { "Other...": "custom note" });
+	});
+
+	it("keeps separate notes on multiple options in a multi-select question", async () => {
+		const multiQuestion = {
+			question: "Which layers should we test?",
+			header: "Testing",
+			multiSelect: true,
+			options: [
+				{ label: "Unit", description: "Unit tests." },
+				{ label: "E2E", description: "End-to-end tests." },
+			],
+		};
+
+		const result = await runDialog([multiQuestion], (component) => {
+			component.handleInput("n");
+			for (const ch of "unit note") component.handleInput(ch);
+			component.handleInput("\r");
+			component.handleInput(" ");
+			component.handleInput("j");
+			component.handleInput("n");
+			for (const ch of "e2e note") component.handleInput(ch);
+			component.handleInput("\r");
+			component.handleInput(" ");
+			component.handleInput("\r");
+		});
+
+		assert.equal(result.answers[multiQuestion.question], "Unit, E2E");
+		assert.deepEqual(result.annotations?.[multiQuestion.question]?.notes, { Unit: "unit note", E2E: "e2e note" });
 	});
 });

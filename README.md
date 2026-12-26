@@ -11,7 +11,7 @@ This package adds a global LLM-callable tool named `AskUserQuestion`. The tool l
 - Single-select radio choices
 - Multi-select checkbox choices
 - Auto-added `Other...` custom text input
-- Optional per-answer notes with `n`
+- Optional per-option notes with `n`, marked with a green `[note]` chip and returned for every noted option
 - Optional dialog-level message to the agent with `m`, returned alongside answers to steer follow-up work
 - Side-by-side preview panel for single-select visual/code comparisons
 - Dedicated review/submit tab for multi-question dialogs
@@ -100,9 +100,18 @@ Normal result:
     "Which HTTP client should we use?": "fetch (Recommended)",
     "Which resilience features do you want?": "Retry, Timeout"
   },
+  "annotations": {
+    "Which HTTP client should we use?": {
+      "notes": {
+        "fetch (Recommended)": "Built-in and dependency-free."
+      }
+    }
+  },
   "message": "Prefer retries that respect the Retry-After header."
 }
 ```
+
+`annotations[question].notes` maps option labels to the notes the user wrote with `n`. Every noted option is included, even options the user did not select. A note on the custom answer is keyed as `Other...`. Reopening `n` prefills the existing note, `Esc` leaves it untouched, and submitting an empty note clears it.
 
 `message` is the optional dialog-level message the user writes with `m` (reachable from any question and from the review tab). It is omitted when unused, and the agent should treat it as steering for subsequent work, not as an answer to a question.
 

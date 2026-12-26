@@ -23,7 +23,7 @@ interface AskUserQuestionParams {
 }
 
 interface AskUserQuestionAnnotation {
-	notes?: string;
+	notes?: Record<string, string>;
 	preview?: string;
 }
 
@@ -516,6 +516,25 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 						annotations[question.question] = { ...current, ...patch };
 					}
 
+					function optionNote(question: AskUserQuestionQuestion, optionLabel: string): string | undefined {
+						return annotations[question.question]?.notes?.[optionLabel];
+					}
+
+					function setOptionNote(question: AskUserQuestionQuestion, optionLabel: string, text: string) {
+						const current = annotations[question.question] ?? {};
+						const notes = { ...(current.notes ?? {}) };
+						if (text) {
+							notes[optionLabel] = text;
+						} else {
+							delete notes[optionLabel];
+						}
+						const next: AskUserQuestionAnnotation = { ...current };
+						if (Object.keys(notes).length > 0) next.notes = notes;
+						else delete next.notes;
+						if (next.notes || next.preview) annotations[question.question] = next;
+						else delete annotations[question.question];
+					}
+
 					function saveSingleAnswer(option: DisplayOption) {
 						const question = currentQuestion();
 						const questionIndex = currentQuestionIndex();
@@ -557,12 +576,15 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 								: mode === "notes"
 									? "Add a note for the focused option."
 									: "Write a message to the agent. Leave empty to clear.";
+						const focusedOption = currentOptions()[optionIndex];
 						editor.setText(
 							mode === "other"
 								? (customOtherAnswers.get(currentQuestionIndex()) ?? "")
 								: mode === "message"
 									? userMessage
-									: "",
+									: focusedOption
+										? (optionNote(currentQuestion(), focusedOption.label) ?? "")
+										: "",
 						);
 						refresh();
 					}
@@ -579,13 +601,25 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 						}
 
 						const text = value.trim();
+						const question = currentQuestion();
+						if (inputMode === "notes") {
+							const option = currentOptions()[optionIndex];
+							if (option) {
+								setOptionNote(question, option.label, text);
+								statusMessage = text ? "Note saved." : "Note cleared.";
+							}
+							inputMode = null;
+							editor.setText("");
+							refresh();
+							return;
+						}
+
 						if (!text) {
 							statusMessage = "Input cannot be empty.";
 							refresh();
 							return;
 						}
 
-						const question = currentQuestion();
 						if (inputMode === "other") {
 							const questionIndex = currentQuestionIndex();
 							const options = currentOptions();
@@ -603,13 +637,6 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 							return;
 						}
 
-						if (inputMode === "notes") {
-							saveAnnotation(question, { notes: text });
-							inputMode = null;
-							editor.setText("");
-							statusMessage = "Note saved.";
-							refresh();
-						}
 					};
 
 					function confirmFocusedOption() {
@@ -817,12 +844,13 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 							const focused = i === optionIndex;
 							const selected = isOptionSelected(question, questionIndex, i, option, multiSelection);
 							const marker = optionMarker(question.multiSelect, focused, selected);
+							const noteChip = optionNote(question, option.label) ? ` ${theme.fg("success", "[note]")}` : "";
 							lines.push(
 								formatOptionLabelLine(focused, selected, marker, option.label, {
 									accent: (text) => theme.fg("accent", text),
 									selected: (text) => theme.fg("warning", text),
 									text: (text) => theme.fg("text", text),
-								}),
+								}) + noteChip,
 							);
 
 							const customOtherSelected = option.isOther === true && selected && customOtherAnswers.has(questionIndex);
@@ -875,6 +903,15 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 							addBoxLine(lines, `${theme.fg("muted", "• ")}${theme.fg("accent", question.header)}`, innerWidth);
 							for (const answerLine of wrapTextWithAnsi(`→ ${answer}`, Math.max(1, innerWidth - 2))) {
 								addBoxLine(lines, `  ${theme.fg("text", answerLine)}`, innerWidth);
+							}
+							const notes = annotations[question.question]?.notes;
+							if (notes) {
+								for (const [optionLabel, note] of Object.entries(notes)) {
+									const noteText = `${theme.fg("success", "[note]")} ${optionLabel}: ${note}`;
+									for (const noteLine of wrapTextWithAnsi(noteText, Math.max(1, innerWidth - 2))) {
+										addBoxLine(lines, `  ${noteLine}`, innerWidth);
+									}
+								}
 							}
 						}
 
@@ -1003,9 +1040,16 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 				return new Text(theme.fg("warning", "AskUserQuestion cancelled"), 0, 0);
 			}
 
-			const lines = Object.entries(details.answers ?? {}).map(
-				([question, answer]) => `${theme.fg("success", "✓ ")}${theme.fg("accent", question)} ${theme.fg("muted", "→")} ${answer}`,
-			);
+			const lines = Object.entries(details.answers ?? {}).flatMap(([question, answer]) => {
+				const answerLines = [`${theme.fg("success", "✓ ")}${theme.fg("accent", question)} ${theme.fg("muted", "→")} ${answer}`];
+				const notes = details.annotations?.[question]?.notes;
+				if (notes) {
+					for (const [optionLabel, note] of Object.entries(notes)) {
+						answerLines.push(`  ${theme.fg("success", "[note]")} ${optionLabel}: ${note}`);
+					}
+				}
+				return answerLines;
+			});
 			if (details.message) {
 				lines.push(`${theme.fg("accent", "✉ ")}${theme.fg("muted", "Message to agent")} ${theme.fg("muted", "→")} ${details.message}`);
 			}
