@@ -195,6 +195,16 @@ async function runDialog(questionsToAsk: unknown[], drive: (component: any) => v
 	return result;
 }
 
+function typeText(component: any, text: string) {
+	for (const ch of text) component.handleInput(ch);
+}
+
+function addNote(component: any, text: string) {
+	component.handleInput("n");
+	typeText(component, text);
+	component.handleInput("\r");
+}
+
 describe("AskUserQuestion user message", () => {
 	it("sends a message composed with m alongside single-question answers", async () => {
 		const result = await runDialog([questions[0]!], (component) => {
@@ -573,10 +583,7 @@ describe("AskUserQuestion option rendering", () => {
 describe("AskUserQuestion per-option notes", () => {
 	it("returns a note attached to an option even when a different option is answered", async () => {
 		const result = await runDialog([questions[0]!], (component) => {
-			component.handleInput("n");
-			component.handleInput("h");
-			component.handleInput("i");
-			component.handleInput("\r");
+			addNote(component, "hi");
 			component.handleInput("j");
 			component.handleInput("\r");
 		});
@@ -596,10 +603,7 @@ describe("AskUserQuestion per-option notes", () => {
 		await runDialog(
 			[questions[0]!],
 			(component) => {
-				component.handleInput("n");
-				component.handleInput("h");
-				component.handleInput("i");
-				component.handleInput("\r");
+				addNote(component, "hi");
 				rendered = component.render(100).join("\n");
 			},
 			coloredTheme,
@@ -616,9 +620,7 @@ describe("AskUserQuestion per-option notes", () => {
 	it("prefills the editor when reopening a note and keeps the note on Esc", async () => {
 		let editorText = "";
 		const result = await runDialog([questions[0]!], (component) => {
-			component.handleInput("n");
-			for (const ch of "alpha-note") component.handleInput(ch);
-			component.handleInput("\r");
+			addNote(component, "alpha-note");
 			component.handleInput("n");
 			editorText = component.render(100).join("\n");
 			component.handleInput("\x1b");
@@ -633,9 +635,7 @@ describe("AskUserQuestion per-option notes", () => {
 	it("clears a note when submitting an empty editor and removes its marker", async () => {
 		let afterClear = "";
 		const result = await runDialog([questions[0]!], (component) => {
-			component.handleInput("n");
-			for (const ch of "alpha-note") component.handleInput(ch);
-			component.handleInput("\r");
+			addNote(component, "alpha-note");
 			component.handleInput("n");
 			for (let i = 0; i < "alpha-note".length; i++) component.handleInput("\x7f");
 			component.handleInput("\r");
@@ -651,15 +651,11 @@ describe("AskUserQuestion per-option notes", () => {
 	it("shows every noted option on the review tab, including unselected ones", async () => {
 		let reviewText = "";
 		const result = await runDialog(questions, (component) => {
-			component.handleInput("n");
-			for (const ch of "small note") component.handleInput(ch);
-			component.handleInput("\r");
+			addNote(component, "small note");
 			component.handleInput("j");
 			component.handleInput("\r");
 			component.handleInput("j");
-			component.handleInput("n");
-			for (const ch of "orange note") component.handleInput(ch);
-			component.handleInput("\r");
+			addNote(component, "orange note");
 			component.handleInput("k");
 			component.handleInput("\r");
 			reviewText = component.render(100).join("\n");
@@ -690,11 +686,9 @@ describe("AskUserQuestion per-option notes", () => {
 		const result = await runDialog(questions, (component) => {
 			component.handleInput("j");
 			component.handleInput("j");
-			component.handleInput("n");
-			for (const ch of "custom note") component.handleInput(ch);
+			addNote(component, "custom note");
 			component.handleInput("\r");
-			component.handleInput("\r");
-			for (const ch of "my answer") component.handleInput(ch);
+			typeText(component, "my answer");
 			component.handleInput("\r");
 			component.handleInput("\r");
 			component.handleInput("\r");
@@ -717,14 +711,10 @@ describe("AskUserQuestion per-option notes", () => {
 		};
 
 		const result = await runDialog([multiQuestion], (component) => {
-			component.handleInput("n");
-			for (const ch of "unit note") component.handleInput(ch);
-			component.handleInput("\r");
+			addNote(component, "unit note");
 			component.handleInput(" ");
 			component.handleInput("j");
-			component.handleInput("n");
-			for (const ch of "e2e note") component.handleInput(ch);
-			component.handleInput("\r");
+			addNote(component, "e2e note");
 			component.handleInput(" ");
 			component.handleInput("\r");
 		});

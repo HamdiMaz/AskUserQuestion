@@ -310,6 +310,18 @@ export function formatOptionDescriptionText(description: string, isOther: boolea
 	return isOther && selected && customAnswer !== undefined ? answerDisplayText(customAnswer) : description;
 }
 
+interface NoteTheme {
+	fg(color: string, text: string): string;
+}
+
+function noteChip(theme: NoteTheme): string {
+	return theme.fg("success", "[note]");
+}
+
+function optionNoteLine(theme: NoteTheme, optionLabel: string, note: string): string {
+	return `${noteChip(theme)} ${optionLabel}: ${note}`;
+}
+
 function plainPreviewLines(text: string, width: number): string[] {
 	const lines: string[] = [];
 	for (const sourceLine of text.split("\n")) {
@@ -511,9 +523,14 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 						done(createCancelledResult());
 					}
 
+					function writeAnnotation(question: AskUserQuestionQuestion, next: AskUserQuestionAnnotation) {
+						if (next.notes || next.preview) annotations[question.question] = next;
+						else delete annotations[question.question];
+					}
+
 					function saveAnnotation(question: AskUserQuestionQuestion, patch: AskUserQuestionAnnotation) {
 						const current = annotations[question.question] ?? {};
-						annotations[question.question] = { ...current, ...patch };
+						writeAnnotation(question, { ...current, ...patch });
 					}
 
 					function optionNote(question: AskUserQuestionQuestion, optionLabel: string): string | undefined {
@@ -531,8 +548,7 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 						const next: AskUserQuestionAnnotation = { ...current };
 						if (Object.keys(notes).length > 0) next.notes = notes;
 						else delete next.notes;
-						if (next.notes || next.preview) annotations[question.question] = next;
-						else delete annotations[question.question];
+						writeAnnotation(question, next);
 					}
 
 					function saveSingleAnswer(option: DisplayOption) {
@@ -844,13 +860,13 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 							const focused = i === optionIndex;
 							const selected = isOptionSelected(question, questionIndex, i, option, multiSelection);
 							const marker = optionMarker(question.multiSelect, focused, selected);
-							const noteChip = optionNote(question, option.label) ? ` ${theme.fg("success", "[note]")}` : "";
+							const noteChipText = optionNote(question, option.label) ? ` ${noteChip(theme)}` : "";
 							lines.push(
 								formatOptionLabelLine(focused, selected, marker, option.label, {
 									accent: (text) => theme.fg("accent", text),
 									selected: (text) => theme.fg("warning", text),
 									text: (text) => theme.fg("text", text),
-								}) + noteChip,
+								}) + noteChipText,
 							);
 
 							const customOtherSelected = option.isOther === true && selected && customOtherAnswers.has(questionIndex);
@@ -907,7 +923,7 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 							const notes = annotations[question.question]?.notes;
 							if (notes) {
 								for (const [optionLabel, note] of Object.entries(notes)) {
-									const noteText = `${theme.fg("success", "[note]")} ${optionLabel}: ${note}`;
+									const noteText = optionNoteLine(theme, optionLabel, note);
 									for (const noteLine of wrapTextWithAnsi(noteText, Math.max(1, innerWidth - 2))) {
 										addBoxLine(lines, `  ${noteLine}`, innerWidth);
 									}
@@ -1045,7 +1061,7 @@ export default function askUserQuestion(pi: ExtensionAPI) {
 				const notes = details.annotations?.[question]?.notes;
 				if (notes) {
 					for (const [optionLabel, note] of Object.entries(notes)) {
-						answerLines.push(`  ${theme.fg("success", "[note]")} ${optionLabel}: ${note}`);
+						answerLines.push(`  ${optionNoteLine(theme, optionLabel, note)}`);
 					}
 				}
 				return answerLines;
